@@ -28,6 +28,11 @@ struct DayView: View {
     // Hours written during the current drag, so we don't rewrite / re-haptic.
     @State private var paintedThisDrag: Set<Int> = []
 
+    // Explicit paint mode: engaged by a long-press on a row. While true the
+    // ScrollView pan is disabled and the drag gesture paints; released on
+    // gesture end. A plain pan (paintMode == false) scrolls normally.
+    @State private var paintMode = false
+
     private let rowHeight: CGFloat = 44
     private let rowSpacing: CGFloat = 4
     private let selection = UISelectionFeedbackGenerator()
@@ -95,10 +100,12 @@ struct DayView: View {
                 }
                 .padding(.horizontal, 20)
                 .padding(.vertical, 4)
-                // One gesture on the whole stack: hit-test the finger's y against
-                // fixed row geometry so a drag paints across hours.
+                .coordinateSpace(name: ledgerSpace)
+                // The drag only paints once paint mode is armed (via a row
+                // long-press); until then the ScrollView owns the pan.
                 .gesture(paintDrag)
             }
+            .scrollDisabled(paintMode)
             .onAppear {
                 if isToday {
                     withAnimation { proxy.scrollTo(currentHour, anchor: .center) }
@@ -144,23 +151,43 @@ struct DayView: View {
             }
         }
         .contentShape(Rectangle())
+        .scaleEffect(paintMode && paintedThisDrag.contains(hour) ? 1.04 : 1)
+        .animation(.spring(duration: 0.2), value: paintedThisDrag)
         .onTapGesture { apply(to: hour) }
+        // Long-press arms paint mode and paints this first row; the drag that
+        // follows (see paintDrag) extends the stroke across rows.
+        .onLongPressGesture(minimumDuration: 0.25) {
+            guard armed != nil else { return }
+            paintMode = true
+            apply(to: hour, viaDrag: true)
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(a11yLabel(hour: hour, entry: entry))
         .accessibilityAddTraits(isNow ? .updatesFrequently : [])
         .accessibilityAction(named: armedActionName) { apply(to: hour) }
     }
 
-    // MARK: Paint drag (§3.1.4) — long-press then drag, so plain swipes still scroll.
+    // MARK: Paint drag (§3.1.4)
+    //
+    // A plain DragGesture, but it only writes while `paintMode` is engaged — and
+    // paint mode is only engaged by a row long-press. So when the finger is just
+    // panning, this gesture is inert and the ScrollView scrolls. Once a
+    // long-press arms paint mode, `.scrollDisabled(paintMode)` frees the pan and
+    // this drag paints every row it crosses. Location is read in the ledger's
+    // named coordinate space so the y→hour math survives any scroll offset.
+
+    private let ledgerSpace = "ledger"
 
     private var paintDrag: some Gesture {
-        LongPressGesture(minimumDuration: 0.2)
-            .sequenced(before: DragGesture(minimumDistance: 0))
+        DragGesture(minimumDistance: 0, coordinateSpace: .named(ledgerSpace))
             .onChanged { value in
-                guard armed != nil, case .second(true, let drag?) = value else { return }
-                if let hour = hourAt(y: drag.location.y) { apply(to: hour, viaDrag: true) }
+                guard paintMode, armed != nil else { return }
+                if let hour = hourAt(y: value.location.y) { apply(to: hour, viaDrag: true) }
             }
-            .onEnded { _ in paintedThisDrag.removeAll() }
+            .onEnded { _ in
+                paintMode = false
+                paintedThisDrag.removeAll()
+            }
     }
 
     /// Maps a y offset inside the padded VStack to an hour index.
