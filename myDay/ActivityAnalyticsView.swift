@@ -23,7 +23,7 @@ struct ActivityAnalyticsView: View {
                 // Header
                 HStack(spacing: 10) {
                     Circle()
-                        .fill(activity.color)
+                        .fill(activity.tint)
                         .frame(width: 12, height: 12)
                     Text(activity.displayName)
                         .font(.title2)
@@ -42,13 +42,13 @@ struct ActivityAnalyticsView: View {
                         y: .value("Hours", item.hours)
                     )
                     .interpolationMethod(.monotone)
-                    .foregroundStyle(activity.color)
+                    .foregroundStyle(activity.tint)
 
                     PointMark(
                         x: .value("Date", item.date),
                         y: .value("Hours", item.hours)
                     )
-                    .foregroundStyle(activity.color.opacity(0.9))
+                    .foregroundStyle(activity.tint.opacity(0.9))
                 }
                 .chartYAxis {
                     AxisMarks(position: .leading) { _ in
@@ -69,10 +69,10 @@ struct ActivityAnalyticsView: View {
                 .chartYScale(domain: 0...24)
                 .frame(height: 260)
                 .padding(16)
-                .background(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(Color(.secondarySystemBackground))
-                )
+                .card()
+
+                // Past-year heatmap
+                HeatmapSectionView(activity: activity, data: viewModel.yearlyTotals(for: activity))
 
                 // All-time statistics
                 let stats = viewModel.detailStats(for: activity)
@@ -81,13 +81,13 @@ struct ActivityAnalyticsView: View {
                 // Activity-specific extras
                 if activity == .sleep {
                     let sleepStats = viewModel.sleepDetailStats()
-                    SleepTimingSection(stats: sleepStats, color: activity.color)
+                    SleepTimingSection(stats: sleepStats, color: activity.tint)
                 } else if activity == .work {
                     let workStats = viewModel.workDetailStats()
-                    WorkBreakdownSection(stats: workStats, color: activity.color)
+                    WorkBreakdownSection(stats: workStats, color: activity.tint)
                 } else if activity == .exercise {
                     let exStats = viewModel.exerciseDetailStats()
-                    ExerciseBreakdownSection(stats: exStats, color: activity.color)
+                    ExerciseBreakdownSection(stats: exStats, color: activity.tint)
                 }
 
                 Spacer(minLength: 0)
@@ -218,10 +218,136 @@ private struct StatCard: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(Color(.secondarySystemBackground))
-        )
+        .card()
+    }
+}
+
+// MARK: - Heatmap
+
+private struct HeatmapSectionView: View {
+    let activity: ActivityCategory
+    let data: [AnalyticsViewModel.DailyActivityTotal]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Past Year")
+                .font(.headline)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 4)
+
+            HeatmapGridView(data: data, color: activity.tint)
+                .padding(14)
+                .card()
+        }
+    }
+}
+
+private struct HeatmapGridView: View {
+    let data: [AnalyticsViewModel.DailyActivityTotal]
+    let color: Color
+
+    // Group flat day list into week columns (Mon=0 … Sun=6).
+    // Pad the first partial week with nils so Mon always sits at row 0.
+    private var weeks: [[AnalyticsViewModel.DailyActivityTotal?]] {
+        guard let first = data.first else { return [] }
+        let cal = Calendar.current
+        // weekday: 1=Sun…7=Sat → convert to 0=Mon…6=Sun
+        let rawWD = cal.component(.weekday, from: first.date)
+        let offset = (rawWD + 5) % 7   // Mon=0, Tue=1, … Sun=6
+        var padded: [AnalyticsViewModel.DailyActivityTotal?] = Array(repeating: nil, count: offset)
+        padded.append(contentsOf: data.map { Optional($0) })
+        // chunk into groups of 7
+        var result: [[AnalyticsViewModel.DailyActivityTotal?]] = []
+        var i = 0
+        while i < padded.count {
+            let end = min(i + 7, padded.count)
+            var week = Array(padded[i..<end])
+            while week.count < 7 { week.append(nil) }
+            result.append(week)
+            i += 7
+        }
+        return result
+    }
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 2) {
+                    ForEach(Array(weeks.enumerated()), id: \.offset) { idx, week in
+                        WeekColumnView(week: week, color: color,
+                                       monthLabel: monthLabel(for: idx, week: week))
+                        .id(idx)
+                    }
+                }
+            }
+            .onAppear {
+                proxy.scrollTo(weeks.count - 1, anchor: .trailing)
+            }
+        }
+    }
+
+    private func monthLabel(for idx: Int, week: [AnalyticsViewModel.DailyActivityTotal?]) -> String? {
+        guard let entry = week.compactMap({ $0 }).first else { return nil }
+        let cal = Calendar.current
+        let month = cal.component(.month, from: entry.date)
+        // Show label only on the first week of each new month
+        if idx == 0 { return monthAbbrev(month) }
+        let prevWeek = weeks[idx - 1]
+        if let prevEntry = prevWeek.compactMap({ $0 }).first {
+            let prevMonth = cal.component(.month, from: prevEntry.date)
+            if prevMonth != month { return monthAbbrev(month) }
+        }
+        return nil
+    }
+
+    private func monthAbbrev(_ month: Int) -> String {
+        let abbrevs = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"]
+        return abbrevs[(month - 1) % 12]
+    }
+}
+
+private struct WeekColumnView: View {
+    let week: [AnalyticsViewModel.DailyActivityTotal?]
+    let color: Color
+    let monthLabel: String?
+
+    var body: some View {
+        VStack(spacing: 2) {
+            // Month label header — fixed height so all columns align
+            Text(monthLabel ?? "")
+                .font(.system(size: 8))
+                .foregroundStyle(.secondary)
+                .frame(height: 10)
+
+            ForEach(0..<7, id: \.self) { row in
+                if let entry = week[row] {
+                    HeatmapCell(hours: entry.hours, color: color)
+                } else {
+                    Color.clear.frame(width: 12, height: 12)
+                }
+            }
+        }
+    }
+}
+
+private struct HeatmapCell: View {
+    let hours: Int
+    let color: Color
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 2, style: .continuous)
+            .fill(cellColor)
+            .frame(width: 12, height: 12)
+    }
+
+    private var cellColor: Color {
+        switch hours {
+        case 0:    return Color(.systemFill)
+        case 1...2: return color.opacity(0.3)
+        case 3...5: return color.opacity(0.55)
+        case 6...8: return color.opacity(0.8)
+        default:   return color
+        }
     }
 }
 

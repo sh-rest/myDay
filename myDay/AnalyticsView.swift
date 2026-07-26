@@ -23,10 +23,7 @@ struct AnalyticsView: View {
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .fill(Color(.secondarySystemBackground))
-                )
+                .card()
 
                 // Activity averages header
                 Text("Activity Averages")
@@ -43,7 +40,7 @@ struct AnalyticsView: View {
                             } label: {
                                 HStack(alignment: .top, spacing: 12) {
                                     Circle()
-                                        .fill(activity.color)
+                                        .fill(activity.tint)
                                         .frame(width: 10, height: 10)
 
                                     VStack(alignment: .leading, spacing: 6) {
@@ -76,10 +73,7 @@ struct AnalyticsView: View {
                                         .foregroundStyle(.tertiary)
                                 }
                                 .padding(16)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                        .fill(Color(.secondarySystemBackground))
-                                )
+                                .card()
                             }
                             .buttonStyle(.plain)
                         }
