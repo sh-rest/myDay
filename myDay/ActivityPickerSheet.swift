@@ -51,7 +51,7 @@ struct ActivityPickerSheet: View {
                                 HStack(spacing: 8) {
                                     // Left color accent
                                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .fill(cat.color)
+                                        .fill(cat.tint)
                                         .frame(width: 10)
 
                                     Text(cat.displayName)
@@ -65,20 +65,8 @@ struct ActivityPickerSheet: View {
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 10)
                                 .frame(maxWidth: .infinity, minHeight: 20, maxHeight: 30)
-//                                .liquidGlass(accent: Color.white)
-//                                .opacity(0.5)
-//                                .background(
-//                                        RoundedRectangle(cornerRadius: 20, style: .continuous)
-//                                            .fill(.ultraThinMaterial)
-//                                            .frame(height: 40)
-//                                    )
-//                                    .overlay(
-//                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-//                                            .stroke(.quaternary, lineWidth: 0.5)
-//                                    )
                             }
                             .buttonStyle(.glass)
-//                            .buttonStyle(.plain)
                             .contentShape(RoundedRectangle(cornerRadius: 14))
 
                         }
@@ -90,42 +78,6 @@ struct ActivityPickerSheet: View {
         }
     }
 }
-
-struct LiquidGlassTile: ViewModifier {
-    var accentColor: Color
-
-    func body(content: Content) -> some View {
-        content
-            .background(
-                ZStack {
-                    // Glass material
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(.ultraThinMaterial)
-
-                    // Subtle glow
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke(
-                            accentColor.opacity(0.35),
-                            lineWidth: 0.8
-                        )
-                        .blur(radius: 1.5)
-                }
-            )
-            .overlay(
-                // Crisp edge
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(.quaternary, lineWidth: 0.5)
-            )
-    }
-}
-
-extension View {
-    func liquidGlass(accent: Color) -> some View {
-        modifier(LiquidGlassTile(accentColor: accent))
-    }
-}
-
-
 
 #Preview {
     ActivityPickerSheet(date: Date(), hour: 15) { _ in }

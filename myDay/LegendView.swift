@@ -11,7 +11,7 @@ struct LegendView: View {
                 ForEach(ActivityCategory.allCases, id: \.self) { category in
                     HStack(spacing: 10) {
                         Circle()
-                            .fill(category.color)
+                            .fill(category.tint)
                             .frame(width: 10, height: 10)
 
                         Text(category.displayName)
@@ -42,22 +42,3 @@ struct LegendView: View {
 #Preview {
     LegendView()
 }
-
-
-//HStack(spacing: 10) {
-//Circle()
-//    .fill(category.color)
-//    .frame(width: 10, height: 10)
-//
-//Text(category.displayName)
-//    .font(.subheadline)
-//    .foregroundStyle(.primary)
-//
-//Spacer(minLength: 0)
-//}
-//.padding(.vertical, 6)
-//.padding(.horizontal, 12)
-//.background(
-//RoundedRectangle(cornerRadius: 12, style: .continuous)
-//    .fill(Color(.secondarySystemBackground))
-//)

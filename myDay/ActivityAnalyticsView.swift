@@ -23,7 +23,7 @@ struct ActivityAnalyticsView: View {
                 // Header
                 HStack(spacing: 10) {
                     Circle()
-                        .fill(activity.color)
+                        .fill(activity.tint)
                         .frame(width: 12, height: 12)
                     Text(activity.displayName)
                         .font(.title2)
@@ -42,13 +42,13 @@ struct ActivityAnalyticsView: View {
                         y: .value("Hours", item.hours)
                     )
                     .interpolationMethod(.monotone)
-                    .foregroundStyle(activity.color)
+                    .foregroundStyle(activity.tint)
 
                     PointMark(
                         x: .value("Date", item.date),
                         y: .value("Hours", item.hours)
                     )
-                    .foregroundStyle(activity.color.opacity(0.9))
+                    .foregroundStyle(activity.tint.opacity(0.9))
                 }
                 .chartYAxis {
                     AxisMarks(position: .leading) { _ in
@@ -69,10 +69,7 @@ struct ActivityAnalyticsView: View {
                 .chartYScale(domain: 0...24)
                 .frame(height: 260)
                 .padding(16)
-                .background(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(Color(.secondarySystemBackground))
-                )
+                .card()
 
                 // Past-year heatmap
                 HeatmapSectionView(activity: activity, data: viewModel.yearlyTotals(for: activity))
@@ -84,13 +81,13 @@ struct ActivityAnalyticsView: View {
                 // Activity-specific extras
                 if activity == .sleep {
                     let sleepStats = viewModel.sleepDetailStats()
-                    SleepTimingSection(stats: sleepStats, color: activity.color)
+                    SleepTimingSection(stats: sleepStats, color: activity.tint)
                 } else if activity == .work {
                     let workStats = viewModel.workDetailStats()
-                    WorkBreakdownSection(stats: workStats, color: activity.color)
+                    WorkBreakdownSection(stats: workStats, color: activity.tint)
                 } else if activity == .exercise {
                     let exStats = viewModel.exerciseDetailStats()
-                    ExerciseBreakdownSection(stats: exStats, color: activity.color)
+                    ExerciseBreakdownSection(stats: exStats, color: activity.tint)
                 }
 
                 Spacer(minLength: 0)
@@ -221,10 +218,7 @@ private struct StatCard: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(Color(.secondarySystemBackground))
-        )
+        .card()
     }
 }
 
@@ -241,12 +235,9 @@ private struct HeatmapSectionView: View {
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 4)
 
-            HeatmapGridView(data: data, color: activity.color)
+            HeatmapGridView(data: data, color: activity.tint)
                 .padding(14)
-                .background(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(Color(.secondarySystemBackground))
-                )
+                .card()
         }
     }
 }

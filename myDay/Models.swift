@@ -34,74 +34,7 @@ public enum ActivityCategory: String, CaseIterable, Codable, Identifiable, Senda
         }
     }
 
-    public var color: Color {
-        switch self {
-        case .sleep:
-            return Color(red: 0.18, green: 0.18, blue: 0.20)   // soft charcoal
-
-        case .work:
-            return Color(red: 0.78, green: 0.35, blue: 0.35)   // muted red
-
-        case .food:
-            return Color(red: 0.85, green: 0.55, blue: 0.30)   // warm amber
-
-        case .productive:
-            return Color(red: 0.80, green: 0.72, blue: 0.35)   // soft gold (NOT pure yellow)
-
-        case .exercise:
-            return Color(red: 0.35, green: 0.70, blue: 0.50)   // calm green
-
-        case .friends:
-            return Color(red: 0.30, green: 0.65, blue: 0.65)   // soft teal
-
-        case .leisure:
-            return Color(red: 0.40, green: 0.55, blue: 0.85)   // relaxed blue
-
-        case .family:
-            return Color(red: 0.85, green: 0.55, blue: 0.70)   // gentle rose
-
-        case .travel:
-            return Color(red: 0.60, green: 0.45, blue: 0.75)   // muted purple
-
-        case .misc:
-            return Color(red: 0.55, green: 0.55, blue: 0.58)   // neutral gray
-        }
-    }
-    
-    public var backgroundColor: Color {
-        switch self {
-        case .sleep:
-            return Color(red: 0.10, green: 0.10, blue: 0.15)   // deeper charcoal
-
-        case .work:
-            return Color(red: 0.90, green: 0.20, blue: 0.20)   // vibrant red
-
-        case .food:
-            return Color(red: 0.95, green: 0.45, blue: 0.15)   // bold orange
-
-        case .productive:
-            return Color(red: 0.90, green: 0.75, blue: 0.20)   // vibrant gold
-
-        case .exercise:
-            return Color(red: 0.20, green: 0.80, blue: 0.45)   // vivid green
-
-        case .friends:
-            return Color(red: 0.15, green: 0.75, blue: 0.75)   // vibrant teal
-
-        case .leisure:
-            return Color(red: 0.25, green: 0.45, blue: 0.95)   // bold blue
-
-        case .family:
-            return Color(red: 0.95, green: 0.40, blue: 0.65)   // vivid rose
-
-        case .travel:
-            return Color(red: 0.55, green: 0.30, blue: 0.85)   // rich purple
-
-        case .misc:
-            return Color(red: 0.45, green: 0.45, blue: 0.50)   // darker gray
-        }
-    }
-
+    public var tint: Color { Color("activity_\(rawValue)") }
 }
 
 // MARK: - TimeEntry (SwiftData Model)

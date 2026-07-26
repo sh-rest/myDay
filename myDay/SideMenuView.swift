@@ -40,31 +40,55 @@ struct SideMenuView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
+            // Header
+            HStack(spacing: 10) {
+                Image(systemName: "calendar.day.timeline.left")
+                    .font(.title2)
+                Text("myDay")
+                    .font(.title2.bold())
+            }
+            .padding(.horizontal, 4)
+
+            Divider()
+
+            // Analytics
             Button(action: onSelectAnalytics) {
-                HStack(spacing: 12) {
-                    Image(systemName: "chart.bar.xaxis")
-                    Text("View Analytics")
-                        .font(.headline)
-                    Spacer()
-                }
-                .padding(.vertical, 8)
+                Label("View Analytics", systemImage: "chart.bar.xaxis")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 8)
             }
+            .buttonStyle(.glass)
 
-            Button {
-                do {
-                    let url = try CSVExporter.exportTimeEntries(timeEntries)
-                    exportFile = IdentifiableURL(url: url)
-                } catch {
-                    print("CSV export failed:", error)
+            // Data section
+            VStack(alignment: .leading, spacing: 12) {
+                Text("DATA")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 4)
+
+                Button {
+                    do {
+                        let url = try CSVExporter.exportTimeEntries(timeEntries)
+                        exportFile = IdentifiableURL(url: url)
+                    } catch {
+                        print("CSV export failed:", error)
+                    }
+                } label: {
+                    Label("Export CSV", systemImage: "square.and.arrow.up")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 8)
                 }
-            } label: {
-                Label("Export CSV", systemImage: "square.and.arrow.up")
-            }
+                .buttonStyle(.glass)
 
-            Button {
-                showImportPicker = true
-            } label: {
-                Label("Import CSV", systemImage: "square.and.arrow.down")
+                Button {
+                    showImportPicker = true
+                } label: {
+                    Label("Import CSV", systemImage: "square.and.arrow.down")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 8)
+                }
+                .buttonStyle(.glass)
             }
 
             Spacer()
@@ -98,26 +122,32 @@ struct SideMenuView: View {
         }
 
         // Step 2 — choose date range (Cancel discards the import entirely)
-        .sheet(item: $pendingImportURL) { item in
-            DateRangePickerSheet(
-                fromDate: $importFromDate,
-                toDate: $importToDate
-            ) {
-                // Confirmed — run import
-                pendingImportURL = nil
-                do {
-                    try CSVExporter.backupTimeEntries(timeEntries)
-                    let range = importFromDate.startOfDay...importToDate.startOfDay
-                    let r = try CSVImporter.importTimeEntries(from: item, context: modelContext,
-                                                              dateRange: range)
-                    importAlert = ImportAlert(
-                        message: "Imported \(r.inserted) new + \(r.updated) updated entries.\nBackup saved to Files → myDay."
-                    )
-                } catch {
-                    importAlert = ImportAlert(message: "Import failed: \(error.localizedDescription)")
+        .sheet(isPresented: Binding(
+            get: { pendingImportURL != nil },
+            set: { if !$0 { pendingImportURL = nil } }
+        )) {
+            if let url = pendingImportURL {
+                DateRangePickerSheet(
+                    fromDate: $importFromDate,
+                    toDate: $importToDate
+                ) {
+                    // Capture URL before dismissing so it stays valid
+                    let capturedURL = url
+                    pendingImportURL = nil
+                    do {
+                        try CSVExporter.backupTimeEntries(timeEntries)
+                        let range = importFromDate.startOfDay...importToDate.startOfDay
+                        let r = try CSVImporter.importTimeEntries(from: capturedURL, context: modelContext,
+                                                                  dateRange: range)
+                        importAlert = ImportAlert(
+                            message: "Imported \(r.inserted) new + \(r.updated) updated entries.\nBackup saved to Files → myDay."
+                        )
+                    } catch {
+                        importAlert = ImportAlert(message: "Import failed: \(error.localizedDescription)")
+                    }
+                } onCancel: {
+                    pendingImportURL = nil
                 }
-            } onCancel: {
-                pendingImportURL = nil
             }
         }
 
@@ -167,10 +197,6 @@ private struct DateRangePickerSheet: View {
     }
 }
 
-// Make URL work with `.sheet(item:)` via a local conformance.
-extension URL: @retroactive Identifiable {
-    public var id: String { absoluteString }
-}
 
 #Preview {
     SideMenuView(onSelectAnalytics: {})
