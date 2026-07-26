@@ -25,7 +25,8 @@ struct myDayApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            ContentView(context: sharedModelContainer.mainContext)
+                .tint(.primary)
         }
         .modelContainer(sharedModelContainer)
     }

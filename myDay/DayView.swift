@@ -1,0 +1,304 @@
+import SwiftUI
+import SwiftData
+
+/// TODAY — the Day view (DESIGN_V2 §3.1). A vertical 24-hour ledger you paint
+/// with a category armed from the bottom palette.
+///
+/// Gesture design (the scroll-vs-paint conflict, spec §3.1.4):
+/// - Plain vertical swipe → the ScrollView scrolls (untouched).
+/// - Plain tap on an hour bar → paints/erases that single hour.
+/// - Long-press (0.2s) then drag → paint mode: every hour the finger crosses is
+///   written once (deduped by row). This is `LongPressGesture.sequenced(before:)`
+///   a DragGesture, so a scroll never accidentally paints and a paint never scrolls.
+/// Row height is fixed so the drag maps y-position → hour by integer division;
+/// no GeometryReader/preference-key plumbing needed.
+struct DayView: View {
+    @ObservedObject var viewModel: GridViewModel
+    let date: Date
+
+    init(viewModel: GridViewModel, date: Date) {
+        self.viewModel = viewModel
+        self.date = date.startOfDay
+    }
+
+    // Armed tool: a category to paint, or nil for eraser, or .none for "nothing armed".
+    private enum Tool: Equatable { case category(ActivityCategory), eraser }
+    @State private var armed: Tool? = nil
+
+    // Hours written during the current drag, so we don't rewrite / re-haptic.
+    @State private var paintedThisDrag: Set<Int> = []
+
+    private let rowHeight: CGFloat = 44
+    private let rowSpacing: CGFloat = 4
+    private let selection = UISelectionFeedbackGenerator()
+    private let notify = UINotificationFeedbackGenerator()
+
+    private var isToday: Bool { date == viewModel.today }
+    private var currentHour: Int { Calendar.current.component(.hour, from: Date()) }
+
+    private var filledCount: Int {
+        (0..<24).reduce(into: 0) { n, h in if viewModel.entry(for: date, hour: h) != nil { n += 1 } }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            if filledCount == 0 {
+                Text("Paint your first hour.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 8)
+            }
+            ledger
+        }
+        .safeAreaInset(edge: .bottom) { palette }
+        .tint(.primary)
+    }
+
+    // MARK: Header (§3.1.1)
+
+    private var header: some View {
+        HStack(alignment: .firstTextBaseline) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(date, format: .dateTime.day())
+                    .font(.system(size: 52, weight: .heavy))
+                    .monospacedDigit()
+                Text(date, format: .dateTime.weekday(.wide).month(.wide))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Text("\(filledCount)/24 logged")
+                .font(.footnote)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 8)
+        .padding(.bottom, 12)
+        .accessibilityElement(children: .combine)
+    }
+
+    // MARK: Ledger (§3.1.2)
+
+    private var ledger: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: rowSpacing) {
+                    ForEach(0..<24, id: \.self) { hour in
+                        hourRow(hour)
+                            .frame(height: rowHeight)
+                            .id(hour)
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 4)
+                // One gesture on the whole stack: hit-test the finger's y against
+                // fixed row geometry so a drag paints across hours.
+                .gesture(paintDrag)
+            }
+            .onAppear {
+                if isToday {
+                    withAnimation { proxy.scrollTo(currentHour, anchor: .center) }
+                }
+            }
+        }
+    }
+
+    private func hourRow(_ hour: Int) -> some View {
+        let entry = viewModel.entry(for: date, hour: hour)
+        let isNow = isToday && hour == currentHour
+        return HStack(spacing: 8) {
+            Text(String(format: "%02d", hour))
+                .font(.footnote)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .frame(width: 24, alignment: .trailing)
+
+            HStack {
+                if let entry {
+                    Text(entry.category.displayName)
+                        .font(.subheadline)
+                        .foregroundStyle(labelColor(for: entry.category))
+                        .padding(.horizontal, 12)
+                    Spacer(minLength: 0)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(entry?.category.tint ?? Color(.quaternarySystemFill))
+            )
+            .overlay(alignment: .bottom) {
+                if isNow {
+                    Rectangle().fill(.primary).frame(height: 1)
+                }
+            }
+            .id("bar-\(hour)-\(entry?.activity ?? "empty")")
+            .transition(.scale(scale: 0.6).combined(with: .opacity))
+
+            if isNow {
+                Circle().fill(.primary).frame(width: 6, height: 6)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { apply(to: hour) }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(a11yLabel(hour: hour, entry: entry))
+        .accessibilityAddTraits(isNow ? .updatesFrequently : [])
+        .accessibilityAction(named: armedActionName) { apply(to: hour) }
+    }
+
+    // MARK: Paint drag (§3.1.4) — long-press then drag, so plain swipes still scroll.
+
+    private var paintDrag: some Gesture {
+        LongPressGesture(minimumDuration: 0.2)
+            .sequenced(before: DragGesture(minimumDistance: 0))
+            .onChanged { value in
+                guard armed != nil, case .second(true, let drag?) = value else { return }
+                if let hour = hourAt(y: drag.location.y) { apply(to: hour, viaDrag: true) }
+            }
+            .onEnded { _ in paintedThisDrag.removeAll() }
+    }
+
+    /// Maps a y offset inside the padded VStack to an hour index.
+    private func hourAt(y: CGFloat) -> Int? {
+        let top: CGFloat = 4 // .padding(.vertical, 4)
+        let stride = rowHeight + rowSpacing
+        let idx = Int((y - top) / stride)
+        return (0..<24).contains(idx) ? idx : nil
+    }
+
+    // MARK: Write
+
+    private func apply(to hour: Int, viaDrag: Bool = false) {
+        guard let armed else { return }
+        if viaDrag {
+            guard !paintedThisDrag.contains(hour) else { return }
+            paintedThisDrag.insert(hour)
+        }
+        selection.selectionChanged()
+        withAnimation(.spring(duration: 0.25)) {
+            switch armed {
+            case .category(let c): viewModel.set(category: c, for: date, hour: hour)
+            case .eraser: viewModel.clear(date: date, hour: hour)
+            }
+        }
+        if case .category = armed, filledCount == 24 {
+            notify.notificationOccurred(.success)
+        }
+    }
+
+    // MARK: Palette (§3.1.3)
+
+    private var palette: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 12) {
+                ForEach(ActivityCategory.allCases) { cat in
+                    paletteSlot(
+                        isArmed: armed == .category(cat),
+                        label: cat.displayName,
+                        tapped: cat.displayName
+                    ) {
+                        Circle().fill(cat.tint)
+                    } action: {
+                        arm(.category(cat))
+                    }
+                }
+                paletteSlot(
+                    isArmed: armed == .eraser,
+                    label: "Eraser",
+                    tapped: "Eraser"
+                ) {
+                    ZStack {
+                        Circle().fill(Color(.quaternarySystemFill))
+                        Image(systemName: "eraser")
+                            .font(.system(size: 18))
+                            .foregroundStyle(.primary)
+                    }
+                } action: {
+                    arm(.eraser)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 10)
+        }
+        .background(.bar)
+    }
+
+    @ViewBuilder
+    private func paletteSlot<Dot: View>(
+        isArmed: Bool,
+        label: String,
+        tapped: String,
+        @ViewBuilder dot: () -> Dot,
+        action: @escaping () -> Void
+    ) -> some View {
+        VStack(spacing: 4) {
+            Button(action: action) {
+                dot()
+                    .frame(width: 44, height: 44)
+                    .scaleEffect(isArmed ? 1.15 : 1)
+                    .overlay(
+                        Circle().stroke(.primary, lineWidth: isArmed ? 2 : 0)
+                    )
+            }
+            .buttonStyle(.plain)
+            Text(isArmed ? label : " ")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .animation(.spring(duration: 0.25), value: isArmed)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(isArmed ? .isSelected : [])
+    }
+
+    private func arm(_ tool: Tool) {
+        armed = (armed == tool) ? nil : tool // tap-again disarms
+    }
+
+    // MARK: Helpers
+
+    /// White or black in-bar label, chosen by the tint's perceived luminance.
+    private func labelColor(for category: ActivityCategory) -> Color {
+        let ui = UIColor(category.tint)
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        ui.getRed(&r, green: &g, blue: &b, alpha: &a)
+        let luminance = 0.299 * r + 0.587 * g + 0.114 * b
+        return luminance > 0.6 ? .black : .white
+    }
+
+    private var armedActionName: String {
+        switch armed {
+        case .category(let c): return "Paint \(c.displayName)"
+        case .eraser: return "Erase"
+        case nil: return "Paint"
+        }
+    }
+
+    private func a11yLabel(hour: Int, entry: TimeEntry?) -> String {
+        var comps = DateComponents(); comps.hour = hour
+        let hourStr = Calendar.current.date(from: comps).map {
+            $0.formatted(.dateTime.hour())
+        } ?? "\(hour):00"
+        return entry.map { "\(hourStr), \($0.category.displayName)" } ?? "\(hourStr), empty"
+    }
+}
+
+#Preview {
+    let container = try! ModelContainer(
+        for: TimeEntry.self,
+        configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+    )
+    let context = ModelContext(container)
+    let today = Date().startOfDay
+    for (h, c) in [(0, ActivityCategory.sleep), (8, .work), (9, .work), (13, .food)] {
+        context.insert(TimeEntry(date: today, hour: h, category: c))
+    }
+    try? context.save()
+    return DayView(viewModel: GridViewModel(context: context), date: today)
+}

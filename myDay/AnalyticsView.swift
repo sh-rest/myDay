@@ -12,85 +12,93 @@ struct AnalyticsView: View {
     }
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                // Streak card
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Streak")
-                        .font(.headline)
-                    Text("\(viewModel.streakCount) day\(viewModel.streakCount == 1 ? "" : "s") in a row")
-                        .font(.title3)
-                        .fontWeight(.semibold)
+            VStack(alignment: .leading, spacing: 32) {
+                // Streak — hero figure, no card (§3.3)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("\(viewModel.streakCount)")
+                        .font(.system(size: 56, weight: .heavy))
+                        .monospacedDigit()
+                    Text("day streak")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                 }
-                .padding(16)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .card()
 
-                // Activity averages header
-                Text("Activity Averages")
-                    .font(.headline)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 4)
+                // Activity rows
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Activity Averages")
+                        .font(.headline)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 4)
+                        .padding(.bottom, 12)
 
-                // Activity cards
-                VStack(spacing: 12) {
-                    ForEach(ActivityCategory.allCases, id: \.self) { activity in
-                        if let stats = viewModel.activityStats[activity] {
-                            Button {
-                                selectedActivity = activity
-                            } label: {
-                                HStack(alignment: .top, spacing: 12) {
-                                    Circle()
-                                        .fill(activity.tint)
-                                        .frame(width: 10, height: 10)
-
-                                    VStack(alignment: .leading, spacing: 6) {
-                                        Text(activity.displayName)
-                                            .font(.headline)
-
-                                        HStack(alignment: .top, spacing: 16) {
-                                            VStack(alignment: .leading, spacing: 2) {
-                                                Text("This week")
-                                                    .font(.caption)
-                                                    .foregroundStyle(.secondary)
-                                                Text("\(formatHours(stats.currentWeekAverageHoursPerDay)) h/day")
-                                                    .font(.subheadline)
-                                            }
-
-                                            VStack(alignment: .leading, spacing: 2) {
-                                                Text("Last week")
-                                                    .font(.caption)
-                                                    .foregroundStyle(.secondary)
-                                                Text("\(formatHours(stats.previousWeekAverageHoursPerDay)) h/day")
-                                                    .font(.subheadline)
-                                            }
-                                        }
-                                    }
-
-                                    Spacer()
-
-                                    Image(systemName: "chevron.right")
-                                        .font(.footnote.weight(.semibold))
-                                        .foregroundStyle(.tertiary)
+                    VStack(spacing: 0) {
+                        ForEach(Array(ActivityCategory.allCases.enumerated()), id: \.element) { index, activity in
+                            if let stats = viewModel.activityStats[activity] {
+                                Button {
+                                    selectedActivity = activity
+                                } label: {
+                                    activityRow(activity: activity, stats: stats)
                                 }
-                                .padding(16)
-                                .card()
+                                .buttonStyle(.plain)
+
+                                if index < ActivityCategory.allCases.count - 1 {
+                                    Divider()
+                                }
                             }
-                            .buttonStyle(.plain)
                         }
                     }
+                    .card()
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 16)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 20)
         }
         .background(Color(.systemGroupedBackground))
         .navigationTitle("Analytics")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            viewModel.refresh()
+        }
         .sheet(item: $selectedActivity) { activity in
             NavigationStack {
                 ActivityAnalyticsView(activity: activity, viewModel: viewModel)
             }
             .presentationDetents([.medium, .large])
+        }
+    }
+
+    // MARK: - Row
+
+    @ViewBuilder
+    private func activityRow(activity: ActivityCategory, stats: AnalyticsViewModel.ActivityWeekStats) -> some View {
+        HStack(spacing: 12) {
+            Circle()
+                .fill(activity.tint)
+                .frame(width: 10, height: 10)
+
+            Text(activity.displayName)
+                .font(.body)
+
+            Spacer()
+
+            Text("\(formatHours(stats.currentWeekAverageHoursPerDay)) h/day")
+                .font(.headline)
+                .monospacedDigit()
+
+            Image(systemName: trendSymbolName(for: stats.change))
+                .font(.footnote)
+                .foregroundStyle(activity.tint)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .contentShape(Rectangle())
+    }
+
+    private func trendSymbolName(for change: AnalyticsViewModel.WeekOverWeekChange) -> String {
+        switch change {
+        case .increase: return "arrowtriangle.up.fill"
+        case .decrease: return "arrowtriangle.down.fill"
+        case .noChange: return "minus"
         }
     }
 
