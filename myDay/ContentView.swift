@@ -97,6 +97,15 @@ struct TimeGridView: View {
         VStack(spacing: 0) {
             monthSelector
 
+            if viewModel.entriesByKey.isEmpty {
+                Text("Paint your first hour.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Spacing.screen)
+                    .padding(.bottom, Spacing.tight)
+            }
+
             ScrollViewReader { proxy in
                 ScrollView([.horizontal, .vertical], showsIndicators: false) {
                     // Non-lazy outer VStack keeps the header row always
@@ -169,10 +178,10 @@ struct TimeGridView: View {
                         }
                         }
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
+                    .padding(.horizontal, Spacing.screen)
+                    .padding(.vertical, Spacing.tight)
                 }
-                .mask(trailingFadeMask)
+                .trailingFadeMask()
                 .onAppear {
                     guard !hasScrolledToInitialDate,
                           dates.contains(viewModel.today) else { return }
@@ -190,21 +199,8 @@ struct TimeGridView: View {
         .sheet(item: $selectedDay) { selection in
             DayView(viewModel: viewModel, date: selection.date)
                 .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
         }
-    }
-
-    // Trailing-edge fade: opaque through most of the content, fading to
-    // transparent over the last ~24pt as a "more to the right" affordance.
-    private var trailingFadeMask: some View {
-        LinearGradient(
-            stops: [
-                .init(color: .black, location: 0.0),
-                .init(color: .black, location: 0.96),
-                .init(color: .black.opacity(0), location: 1.0)
-            ],
-            startPoint: .leading,
-            endPoint: .trailing
-        )
     }
 
     // MARK: - Month selector
@@ -241,7 +237,8 @@ struct TimeGridView: View {
                 }
             } label: {
                 Text(monthYearTitle)
-                    .font(.headline)
+                    .font(.title2)
+                    .fontWeight(.semibold)
             }
 
             Spacer()
@@ -252,8 +249,8 @@ struct TimeGridView: View {
                 Image(systemName: "chevron.right")
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+        .padding(.horizontal, Spacing.screen)
+        .padding(.vertical, Spacing.tight)
     }
     private func monthSymbol(for month: Int) -> String {
         let formatter = DateFormatter()

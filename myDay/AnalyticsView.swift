@@ -21,6 +21,11 @@ struct AnalyticsView: View {
                     Text("day streak")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
+                    if viewModel.streakCount == 0 {
+                        Text("Start logging today")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
                 }
 
                 // Activity rows
@@ -64,6 +69,7 @@ struct AnalyticsView: View {
                 ActivityAnalyticsView(activity: activity, viewModel: viewModel)
             }
             .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
         }
     }
 
@@ -90,7 +96,7 @@ struct AnalyticsView: View {
                 .foregroundStyle(activity.tint)
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 14)
+        .padding(.vertical, Spacing.item)
         .contentShape(Rectangle())
     }
 

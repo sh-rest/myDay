@@ -26,7 +26,7 @@ struct ActivityAnalyticsView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: Spacing.section) {
                 // Header
                 HStack(spacing: 10) {
                     Circle()
@@ -43,38 +43,52 @@ struct ActivityAnalyticsView: View {
                     .foregroundStyle(.secondary)
 
                 // Chart card
-                Chart(dailyData) { item in
-                    LineMark(
-                        x: .value("Date", item.date),
-                        y: .value("Hours", item.hours)
-                    )
-                    .interpolationMethod(.monotone)
-                    .foregroundStyle(activity.tint)
+                Group {
+                    if dailyData.allSatisfy({ $0.hours == 0 }) {
+                        VStack {
+                            Spacer()
+                            Text("No data yet")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                        }
+                        .frame(height: 260)
+                        .frame(maxWidth: .infinity)
+                    } else {
+                        Chart(dailyData) { item in
+                            LineMark(
+                                x: .value("Date", item.date),
+                                y: .value("Hours", item.hours)
+                            )
+                            .interpolationMethod(.monotone)
+                            .foregroundStyle(activity.tint)
 
-                    PointMark(
-                        x: .value("Date", item.date),
-                        y: .value("Hours", item.hours)
-                    )
-                    .foregroundStyle(activity.tint.opacity(0.9))
-                }
-                .chartYAxis {
-                    AxisMarks(position: .leading) { _ in
-                        AxisGridLine().foregroundStyle(Color(.quaternaryLabel))
-                        AxisValueLabel()
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            PointMark(
+                                x: .value("Date", item.date),
+                                y: .value("Hours", item.hours)
+                            )
+                            .foregroundStyle(activity.tint.opacity(0.9))
+                        }
+                        .chartYAxis {
+                            AxisMarks(position: .leading) { _ in
+                                AxisGridLine().foregroundStyle(Color(.quaternaryLabel))
+                                AxisValueLabel()
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .chartXAxis {
+                            AxisMarks(values: .automatic(desiredCount: 4)) { _ in
+                                AxisGridLine().foregroundStyle(Color(.quaternaryLabel))
+                                AxisValueLabel(format: .dateTime.day().month(.abbreviated))
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .chartYScale(domain: chartYDomain)
+                        .frame(height: 260)
                     }
                 }
-                .chartXAxis {
-                    AxisMarks(values: .automatic(desiredCount: 4)) { _ in
-                        AxisGridLine().foregroundStyle(Color(.quaternaryLabel))
-                        AxisValueLabel(format: .dateTime.day().month(.abbreviated))
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .chartYScale(domain: chartYDomain)
-                .frame(height: 260)
                 .padding(16)
                 .card()
 
@@ -249,9 +263,19 @@ private struct HeatmapSectionView: View {
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 4)
 
-            HeatmapGridView(data: data, color: activity.tint)
-                .padding(14)
-                .card()
+            Group {
+                if data.allSatisfy({ $0.hours == 0 }) {
+                    Text("No activity logged yet")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.vertical, 20)
+                } else {
+                    HeatmapGridView(data: data, color: activity.tint)
+                }
+            }
+            .padding(14)
+            .card()
         }
     }
 }
@@ -349,7 +373,7 @@ private struct HeatmapCell: View {
     let color: Color
 
     var body: some View {
-        RoundedRectangle(cornerRadius: 2, style: .continuous)
+        RoundedRectangle(cornerRadius: Radius.chip, style: .continuous)
             .fill(cellColor)
             .frame(width: 12, height: 12)
     }

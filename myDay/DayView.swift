@@ -158,7 +158,7 @@ struct DayView: View {
         }
         .contentShape(Rectangle())
         .scaleEffect(paintMode && paintedThisDrag.contains(hour) ? 1.04 : 1)
-        .animation(.spring(duration: 0.2), value: paintedThisDrag)
+        .animation(.spring(duration: 0.25), value: paintedThisDrag)
         .onTapGesture { apply(to: hour) }
         // Long-press arms paint mode and paints this first row; the drag that
         // follows (see paintDrag) extends the stroke across rows.
@@ -258,6 +258,7 @@ struct DayView: View {
             .padding(.horizontal, 20)
             .padding(.vertical, 10)
         }
+        .trailingFadeMask()
         .background(.bar)
     }
 
