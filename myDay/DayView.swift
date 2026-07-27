@@ -101,9 +101,15 @@ struct DayView: View {
                 .padding(.horizontal, 20)
                 .padding(.vertical, 4)
                 .coordinateSpace(name: ledgerSpace)
-                // The drag only paints once paint mode is armed (via a row
-                // long-press); until then the ScrollView owns the pan.
-                .gesture(paintDrag)
+                // ponytail: attach the paint drag ONLY while paint mode is armed.
+                // A DragGesture(minimumDistance: 0) present in the tree wins touch
+                // arbitration against the ScrollView pan on touch-down and kills
+                // scrolling even when its handler no-ops — so keep it out of the
+                // tree entirely until a row long-press engages paintMode. Explicit
+                // mode (option c) = no arbitration fight. `including:` excludes
+                // this gesture from event processing (only subviews/scroll run)
+                // until paintMode, so the pan is never contested during scroll.
+                .gesture(paintDrag, including: paintMode ? .gesture : .subviews)
             }
             .scrollDisabled(paintMode)
             .onAppear {
@@ -273,12 +279,15 @@ struct DayView: View {
                     )
             }
             .buttonStyle(.plain)
+            // Label overflows a fixed 44pt footprint (the dot width) so arming a
+            // long name like "Misc / Getting Ready" never repositions the dot.
             Text(isArmed ? label : " ")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
+                .fixedSize()
+                .frame(width: 44)
         }
-        .animation(.spring(duration: 0.25), value: isArmed)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
         .accessibilityAddTraits(isArmed ? .isSelected : [])

@@ -75,12 +75,19 @@ struct ContentView: View {
 }
 
 
+/// Identifiable wrapper so the day sheet presents via `sheet(item:)`.
+private struct DaySelection: Identifiable {
+    let date: Date
+    var id: TimeInterval { date.timeIntervalSinceReferenceDate }
+}
+
 // MARK: - TimeGridView
 struct TimeGridView: View {
     @ObservedObject var viewModel: GridViewModel
 
-    @State private var isShowingDaySheet = false
-    @State private var selectedDay: Date = Date()
+    // sheet(item:) binds the tapped day at presentation time; sheet(isPresented:)
+    // captured the default (today) before the state write landed on first tap.
+    @State private var selectedDay: DaySelection?
 
     @State private var hasScrolledToInitialDate = false
 
@@ -144,8 +151,7 @@ struct TimeGridView: View {
                                 }
                                 .zIndex(1)
                                 .onTapGesture {
-                                    selectedDay = day
-                                    isShowingDaySheet = true
+                                    selectedDay = DaySelection(date: day)
                                 }
 
                                 ForEach(0..<24, id: \.self) { hour in
@@ -154,8 +160,7 @@ struct TimeGridView: View {
                                         hour: hour,
                                         entry: viewModel.entry(for: day, hour: hour)
                                     ) {
-                                        selectedDay = day
-                                        isShowingDaySheet = true
+                                        selectedDay = DaySelection(date: day)
                                     }
                                 }
                             }
@@ -182,8 +187,8 @@ struct TimeGridView: View {
         .onAppear {
             hasScrolledToInitialDate = false
         }
-        .sheet(isPresented: $isShowingDaySheet) {
-            DayView(viewModel: viewModel, date: selectedDay)
+        .sheet(item: $selectedDay) { selection in
+            DayView(viewModel: viewModel, date: selection.date)
                 .presentationDetents([.large])
         }
     }
