@@ -12,6 +12,9 @@ struct DataSheet: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
 
+    /// Night-owl boundary: hours before this count toward the previous day.
+    @AppStorage("dayStartHour") private var dayStartHour = 4
+
     @Query(sort: [
         SortDescriptor(\TimeEntry.date),
         SortDescriptor(\TimeEntry.hour)
@@ -57,6 +60,19 @@ struct DataSheet: View {
                     } label: {
                         Label("Import CSV", systemImage: "square.and.arrow.down")
                     }
+                }
+
+                Section {
+                    Picker("My day starts at", selection: $dayStartHour) {
+                        Text("Midnight").tag(0)
+                        ForEach(1...11, id: \.self) { h in
+                            Text("\(h) AM").tag(h)
+                        }
+                    }
+                } header: {
+                    Text("Day boundary")
+                } footer: {
+                    Text("Hours before this count toward the previous day, so late-night logging stays on the day that's ending.")
                 }
 
                 Section {

@@ -16,35 +16,68 @@ struct ContentView: View {
     @State private var showingAnalyticsFromMonth = false
     @State private var showingDataSheet = false
 
+    private enum Tab { case day, month }
+    @State private var selectedTab: Tab = .day
+
+    /// Offset in logical days from `base` for the paged Day ledger (swipe
+    /// left/right = next/prev day). Bounded window; widen only if someone
+    /// actually pages a month out. // ponytail: ±31 covers real use.
+    @State private var dayOffset = 0
+
+    /// The center of the paged window. nil = today; set when jumping to a
+    /// specific date from the Month grid so any month is reachable.
+    @State private var focusDate: Date? = nil
+
+    /// Armed paint tool, shared across paged days so the palette can stay fixed
+    /// and a color stays armed when you continue into the next day.
+    @State private var armed: PaintTool? = nil
+
+    @AppStorage("dayStartHour") private var dayStartHour = 4
+
+    private var base: Date { focusDate ?? logicalToday(dayStartHour: dayStartHour) }
+
     init(context: ModelContext) {
         _viewModel = StateObject(wrappedValue: GridViewModel(context: context))
     }
 
     var body: some View {
-        TabView {
+        TabView(selection: $selectedTab) {
             NavigationStack {
-                DayView(viewModel: viewModel, date: viewModel.today)
-                    .toolbar { toolbar(showingAnalytics: $showingAnalyticsFromToday) }
-                    .navigationDestination(isPresented: $showingAnalyticsFromToday) {
-                        AnalyticsView(context: context)
+                TabView(selection: $dayOffset) {
+                    ForEach(-31...31, id: \.self) { off in
+                        DayView(viewModel: viewModel,
+                                date: base.addingDays(off),
+                                armed: $armed,
+                                onContinue: { withAnimation { dayOffset += 1 } })
+                            .tag(off)
                     }
-                    .onAppear {
-                        let comps = Calendar.current.dateComponents([.year, .month], from: Date())
-                        viewModel.setMonth(year: comps.year ?? viewModel.selectedYear,
-                                           month: comps.month ?? viewModel.selectedMonth)
-                    }
+                }
+                .tabViewStyle(.page(indexDisplayMode: .never))
+                .safeAreaInset(edge: .bottom) { PaintPalette(armed: $armed) }
+                .toolbar { toolbar(showingAnalytics: $showingAnalyticsFromToday) }
+                .navigationDestination(isPresented: $showingAnalyticsFromToday) {
+                    AnalyticsView(context: context)
+                }
+                .onAppear { ensureMonthLoaded(forOffset: dayOffset) }
+                .onChange(of: dayOffset) { _, _ in ensureMonthLoaded(forOffset: dayOffset) }
             }
+            .tag(Tab.day)
             .tabItem {
-                Label("Today", systemImage: "calendar.day.timeline.left")
+                Label("Day", systemImage: "calendar.day.timeline.left")
             }
 
             NavigationStack {
-                TimeGridView(viewModel: viewModel)
-                    .toolbar { toolbar(showingAnalytics: $showingAnalyticsFromMonth) }
-                    .navigationDestination(isPresented: $showingAnalyticsFromMonth) {
-                        AnalyticsView(context: context)
-                    }
+                TimeGridView(viewModel: viewModel) { day in
+                    focusDate = day.startOfDay
+                    dayOffset = 0
+                    selectedTab = .day
+                }
+                .toolbar { toolbar(showingAnalytics: $showingAnalyticsFromMonth) }
+                .navigationDestination(isPresented: $showingAnalyticsFromMonth) {
+                    AnalyticsView(context: context)
+                }
             }
+            .tag(Tab.month)
             .tabItem {
                 Label("Month", systemImage: "square.grid.3x3")
             }
@@ -52,6 +85,20 @@ struct ContentView: View {
         .sheet(isPresented: $showingDataSheet) {
             DataSheet()
                 .presentationDetents([.medium])
+        }
+    }
+
+    /// Loads the month containing the paged day, so its entries are in the
+    /// batched cache. Same-month paging is a no-op. // ponytail: this shares
+    /// selectedMonth with the Month tab, so paging Today across a month
+    /// boundary also moves the Month grid — acceptable for a personal app;
+    /// split the caches if it ever annoys.
+    private func ensureMonthLoaded(forOffset offset: Int) {
+        let date = base.addingDays(offset)
+        let c = Calendar.current.dateComponents([.year, .month], from: date)
+        guard let y = c.year, let m = c.month else { return }
+        if y != viewModel.selectedYear || m != viewModel.selectedMonth {
+            viewModel.setMonth(year: y, month: m)
         }
     }
 
@@ -75,19 +122,12 @@ struct ContentView: View {
 }
 
 
-/// Identifiable wrapper so the day sheet presents via `sheet(item:)`.
-private struct DaySelection: Identifiable {
-    let date: Date
-    var id: TimeInterval { date.timeIntervalSinceReferenceDate }
-}
-
 // MARK: - TimeGridView
 struct TimeGridView: View {
     @ObservedObject var viewModel: GridViewModel
 
-    // sheet(item:) binds the tapped day at presentation time; sheet(isPresented:)
-    // captured the default (today) before the state write landed on first tap.
-    @State private var selectedDay: DaySelection?
+    /// Tapping a day opens it on the Day tab (paged, scrollable ledger).
+    let onSelectDay: (Date) -> Void
 
     @State private var hasScrolledToInitialDate = false
 
@@ -160,7 +200,7 @@ struct TimeGridView: View {
                                 }
                                 .zIndex(1)
                                 .onTapGesture {
-                                    selectedDay = DaySelection(date: day)
+                                    onSelectDay(day)
                                 }
 
                                 ForEach(0..<24, id: \.self) { hour in
@@ -169,7 +209,7 @@ struct TimeGridView: View {
                                         hour: hour,
                                         entry: viewModel.entry(for: day, hour: hour)
                                     ) {
-                                        selectedDay = DaySelection(date: day)
+                                        onSelectDay(day)
                                     }
                                 }
                             }
@@ -195,11 +235,6 @@ struct TimeGridView: View {
         .background(.background)
         .onAppear {
             hasScrolledToInitialDate = false
-        }
-        .sheet(item: $selectedDay) { selection in
-            DayView(viewModel: viewModel, date: selection.date)
-                .presentationDetents([.large])
-                .presentationDragIndicator(.visible)
         }
     }
 

@@ -102,3 +102,15 @@ public extension Date {
         Calendar.current.date(byAdding: .day, value: days, to: self) ?? self
     }
 }
+
+/// The single source of truth for "which logical day is it right now" (see
+/// DESIGN_V2 night-owl boundary). Wall-clock hours before `dayStartHour` still
+/// belong to the previous calendar day's ledger, so a 1am entry after Monday
+/// lands on Monday. Storage stays calendar-honest (hours are always 0–23 of a
+/// real day); only which day the ledger *defaults to* shifts.
+/// `dayStartHour == 0` is a literal no-op (== `startOfDay`).
+public func logicalToday(dayStartHour: Int, now: Date = Date()) -> Date {
+    Calendar.current.component(.hour, from: now) < dayStartHour
+        ? now.startOfDay.addingDays(-1)
+        : now.startOfDay
+}

@@ -15,15 +15,22 @@ import SwiftData
 struct DayView: View {
     @ObservedObject var viewModel: GridViewModel
     let date: Date
+    /// Advances the host to the next logical day (bottom "Continue" affordance).
+    /// nil in contexts without paging (e.g. the Month day-sheet, previews).
+    var onContinue: (() -> Void)? = nil
 
-    init(viewModel: GridViewModel, date: Date) {
+    @AppStorage("dayStartHour") private var dayStartHour = 4
+
+    init(viewModel: GridViewModel, date: Date, armed: Binding<PaintTool?>, onContinue: (() -> Void)? = nil) {
         self.viewModel = viewModel
         self.date = date.startOfDay
+        self._armed = armed
+        self.onContinue = onContinue
     }
 
-    // Armed tool: a category to paint, or nil for eraser, or .none for "nothing armed".
-    private enum Tool: Equatable { case category(ActivityCategory), eraser }
-    @State private var armed: Tool? = nil
+    // Armed tool lives in the parent (shared across paged days), so the palette
+    // can stay fixed while the ledger pages and a color stays armed day-to-day.
+    @Binding var armed: PaintTool?
 
     // Hours written during the current drag, so we don't rewrite / re-haptic.
     @State private var paintedThisDrag: Set<Int> = []
@@ -38,7 +45,9 @@ struct DayView: View {
     private let selection = UISelectionFeedbackGenerator()
     private let notify = UINotificationFeedbackGenerator()
 
-    private var isToday: Bool { date == viewModel.today }
+    // "Today" follows the logical-day boundary, not the raw calendar day: at 1am
+    // with a 4am cutoff, the Monday ledger is "today" and its hour-1 row is "now".
+    private var isToday: Bool { date == logicalToday(dayStartHour: dayStartHour) }
     private var currentHour: Int { Calendar.current.component(.hour, from: Date()) }
 
     private var filledCount: Int {
@@ -58,7 +67,6 @@ struct DayView: View {
             }
             ledger
         }
-        .safeAreaInset(edge: .bottom) { palette }
         .tint(.primary)
     }
 
@@ -97,6 +105,7 @@ struct DayView: View {
                             .frame(height: rowHeight)
                             .id(hour)
                     }
+                    continueButton
                 }
                 .padding(.horizontal, 20)
                 .padding(.vertical, 4)
@@ -224,80 +233,6 @@ struct DayView: View {
         }
     }
 
-    // MARK: Palette (§3.1.3)
-
-    private var palette: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 12) {
-                ForEach(ActivityCategory.allCases) { cat in
-                    paletteSlot(
-                        isArmed: armed == .category(cat),
-                        label: cat.displayName,
-                        tapped: cat.displayName
-                    ) {
-                        Circle().fill(cat.tint)
-                    } action: {
-                        arm(.category(cat))
-                    }
-                }
-                paletteSlot(
-                    isArmed: armed == .eraser,
-                    label: "Eraser",
-                    tapped: "Eraser"
-                ) {
-                    ZStack {
-                        Circle().fill(Color(.quaternarySystemFill))
-                        Image(systemName: "eraser")
-                            .font(.system(size: 18))
-                            .foregroundStyle(.primary)
-                    }
-                } action: {
-                    arm(.eraser)
-                }
-            }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 10)
-        }
-        .trailingFadeMask()
-        .background(.bar)
-    }
-
-    @ViewBuilder
-    private func paletteSlot<Dot: View>(
-        isArmed: Bool,
-        label: String,
-        tapped: String,
-        @ViewBuilder dot: () -> Dot,
-        action: @escaping () -> Void
-    ) -> some View {
-        VStack(spacing: 4) {
-            Button(action: action) {
-                dot()
-                    .frame(width: 44, height: 44)
-                    .scaleEffect(isArmed ? 1.15 : 1)
-                    .overlay(
-                        Circle().stroke(.primary, lineWidth: isArmed ? 2 : 0)
-                    )
-            }
-            .buttonStyle(.plain)
-            // Label overflows a fixed 44pt footprint (the dot width) so arming a
-            // long name like "Misc / Getting Ready" never repositions the dot.
-            Text(isArmed ? label : " ")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .fixedSize()
-                .frame(width: 44)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(label)
-        .accessibilityAddTraits(isArmed ? .isSelected : [])
-    }
-
-    private func arm(_ tool: Tool) {
-        armed = (armed == tool) ? nil : tool // tap-again disarms
-    }
-
     // MARK: Helpers
 
     /// White or black in-bar label, chosen by the tint's perceived luminance.
@@ -307,6 +242,27 @@ struct DayView: View {
         ui.getRed(&r, green: &g, blue: &b, alpha: &a)
         let luminance = 0.299 * r + 0.587 * g + 0.114 * b
         return luminance > 0.6 ? .black : .white
+    }
+
+    private var continueLabel: String {
+        "Continue into " + date.addingDays(1).formatted(.dateTime.weekday(.wide))
+    }
+
+    // Bottom affordance: after hour 23, flow straight into the next day (and
+    // teach the horizontal swipe). Absent when the host can't page.
+    @ViewBuilder
+    private var continueButton: some View {
+        if let onContinue {
+            Button(action: onContinue) {
+                Label(continueLabel, systemImage: "arrow.right")
+                    .font(.subheadline.weight(.medium))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .padding(.top, 4)
+        }
     }
 
     private var armedActionName: String {
@@ -337,5 +293,77 @@ struct DayView: View {
         context.insert(TimeEntry(date: today, hour: h, category: c))
     }
     try? context.save()
-    return DayView(viewModel: GridViewModel(context: context), date: today)
+    return DayView(viewModel: GridViewModel(context: context), date: today, armed: .constant(nil))
+}
+
+// MARK: - Paint tool + palette (shared across paged days)
+
+/// Armed tool: a category to paint, or the eraser. `nil` = nothing armed.
+enum PaintTool: Equatable { case category(ActivityCategory), eraser }
+
+/// The horizontal activity palette. Lives in the parent so it stays fixed while
+/// the ledger pages between days (§3.1.3).
+struct PaintPalette: View {
+    @Binding var armed: PaintTool?
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 12) {
+                ForEach(ActivityCategory.allCases) { cat in
+                    slot(isArmed: armed == .category(cat), label: cat.displayName) {
+                        Circle().fill(cat.tint)
+                    } action: {
+                        arm(.category(cat))
+                    }
+                }
+                slot(isArmed: armed == .eraser, label: "Eraser") {
+                    ZStack {
+                        Circle().fill(Color(.quaternarySystemFill))
+                        Image(systemName: "eraser")
+                            .font(.system(size: 18))
+                            .foregroundStyle(.primary)
+                    }
+                } action: {
+                    arm(.eraser)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 10)
+        }
+        .trailingFadeMask()
+        .background(.bar)
+    }
+
+    @ViewBuilder
+    private func slot<Dot: View>(
+        isArmed: Bool,
+        label: String,
+        @ViewBuilder dot: () -> Dot,
+        action: @escaping () -> Void
+    ) -> some View {
+        VStack(spacing: 4) {
+            Button(action: action) {
+                dot()
+                    .frame(width: 44, height: 44)
+                    .scaleEffect(isArmed ? 1.15 : 1)
+                    .overlay(Circle().stroke(.primary, lineWidth: isArmed ? 2 : 0))
+            }
+            .buttonStyle(.plain)
+            // Label overflows a fixed 44pt footprint (the dot width) so arming a
+            // long name like "Misc / Getting Ready" never repositions the dot.
+            Text(isArmed ? label : " ")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .fixedSize()
+                .frame(width: 44)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(isArmed ? .isSelected : [])
+    }
+
+    private func arm(_ tool: PaintTool) {
+        armed = (armed == tool) ? nil : tool // tap-again disarms
+    }
 }
