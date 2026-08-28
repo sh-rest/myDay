@@ -8,10 +8,12 @@ private struct IdentifiableURL: Identifiable {
     let url: URL
 }
 
-struct SideMenuView: View {
-    let onSelectAnalytics: () -> Void
-
+struct DataSheet: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.dismiss) private var dismiss
+
+    /// Night-owl boundary: hours before this count toward the previous day.
+    @AppStorage("dayStartHour") private var dayStartHour = 4
 
     @Query(sort: [
         SortDescriptor(\TimeEntry.date),
@@ -39,64 +41,61 @@ struct SideMenuView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            // Header
-            HStack(spacing: 10) {
-                Image(systemName: "calendar.day.timeline.left")
-                    .font(.title2)
-                Text("myDay")
-                    .font(.title2.bold())
-            }
-            .padding(.horizontal, 4)
-
-            Divider()
-
-            // Analytics
-            Button(action: onSelectAnalytics) {
-                Label("View Analytics", systemImage: "chart.bar.xaxis")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, 8)
-            }
-            .buttonStyle(.glass)
-
-            // Data section
-            VStack(alignment: .leading, spacing: 12) {
-                Text("DATA")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 4)
-
-                Button {
-                    do {
-                        let url = try CSVExporter.exportTimeEntries(timeEntries)
-                        exportFile = IdentifiableURL(url: url)
-                    } catch {
-                        print("CSV export failed:", error)
+        NavigationStack {
+            List {
+                Section {
+                    Button {
+                        do {
+                            let url = try CSVExporter.exportTimeEntries(timeEntries)
+                            exportFile = IdentifiableURL(url: url)
+                        } catch {
+                            print("CSV export failed:", error)
+                        }
+                    } label: {
+                        Label("Export CSV", systemImage: "square.and.arrow.up")
                     }
-                } label: {
-                    Label("Export CSV", systemImage: "square.and.arrow.up")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.vertical, 8)
-                }
-                .buttonStyle(.glass)
 
-                Button {
-                    showImportPicker = true
-                } label: {
-                    Label("Import CSV", systemImage: "square.and.arrow.down")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.vertical, 8)
+                    Button {
+                        showImportPicker = true
+                    } label: {
+                        Label("Import CSV", systemImage: "square.and.arrow.down")
+                    }
                 }
-                .buttonStyle(.glass)
+
+                Section {
+                    Picker("My day starts at", selection: $dayStartHour) {
+                        Text("Midnight").tag(0)
+                        ForEach(1...11, id: \.self) { h in
+                            Text("\(h) AM").tag(h)
+                        }
+                    }
+                } header: {
+                    Text("Day boundary")
+                } footer: {
+                    Text("Hours before this count toward the previous day, so late-night logging stays on the day that's ending.")
+                }
+
+                Section {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("myDay")
+                            .font(.headline)
+                        Text("Track your day, one hour at a time.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 4)
+                } header: {
+                    Text("About")
+                }
             }
-
-            Spacer()
+            .navigationTitle("Data")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
         }
-        .padding(.top, 32)
-        .padding(.horizontal, 16)
-        .frame(maxHeight: .infinity, alignment: .topLeading)
-        .background(.ultraThinMaterial)
 
         // Step 1 — pick file
         .fileImporter(
@@ -134,8 +133,18 @@ struct SideMenuView: View {
                     // Capture URL before dismissing so it stays valid
                     let capturedURL = url
                     pendingImportURL = nil
+
+                    // Backup failure and import failure are reported separately
+                    // (R-MENU-4 / debt #12): a backup-write failure must not
+                    // masquerade as an import failure, and must cancel the import.
                     do {
                         try CSVExporter.backupTimeEntries(timeEntries)
+                    } catch {
+                        importAlert = ImportAlert(message: "Backup failed — import cancelled: \(error.localizedDescription)")
+                        return
+                    }
+
+                    do {
                         let range = importFromDate.startOfDay...importToDate.startOfDay
                         let r = try CSVImporter.importTimeEntries(from: capturedURL, context: modelContext,
                                                                   dateRange: range)
@@ -168,7 +177,7 @@ struct SideMenuView: View {
 
 // MARK: - Date range picker sheet
 
-private struct DateRangePickerSheet: View {
+struct DateRangePickerSheet: View {
     @Binding var fromDate: Date
     @Binding var toDate: Date
     let onConfirm: () -> Void
@@ -197,7 +206,6 @@ private struct DateRangePickerSheet: View {
     }
 }
 
-
 #Preview {
-    SideMenuView(onSelectAnalytics: {})
+    DataSheet()
 }

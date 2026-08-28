@@ -10,10 +10,113 @@ import SwiftData
 
 struct ContentView: View {
     @Environment(\.modelContext) private var context
+    @StateObject private var viewModel: GridViewModel
+
+    @State private var showingAnalyticsFromToday = false
+    @State private var showingAnalyticsFromMonth = false
+    @State private var showingDataSheet = false
+
+    private enum Tab { case day, month }
+    @State private var selectedTab: Tab = .day
+
+    /// Offset in logical days from `base` for the paged Day ledger (swipe
+    /// left/right = next/prev day). Bounded window; widen only if someone
+    /// actually pages a month out. // ponytail: ±31 covers real use.
+    @State private var dayOffset = 0
+
+    /// The center of the paged window. nil = today; set when jumping to a
+    /// specific date from the Month grid so any month is reachable.
+    @State private var focusDate: Date? = nil
+
+    /// Armed paint tool, shared across paged days so the palette can stay fixed
+    /// and a color stays armed when you continue into the next day.
+    @State private var armed: PaintTool? = nil
+
+    @AppStorage("dayStartHour") private var dayStartHour = 4
+
+    private var base: Date { focusDate ?? logicalToday(dayStartHour: dayStartHour) }
+
+    init(context: ModelContext) {
+        _viewModel = StateObject(wrappedValue: GridViewModel(context: context))
+    }
 
     var body: some View {
-        NavigationStack {
-            TimeGridView(context: context)
+        TabView(selection: $selectedTab) {
+            NavigationStack {
+                TabView(selection: $dayOffset) {
+                    ForEach(-31...31, id: \.self) { off in
+                        DayView(viewModel: viewModel,
+                                date: base.addingDays(off),
+                                armed: $armed,
+                                onContinue: { withAnimation { dayOffset += 1 } })
+                            .tag(off)
+                    }
+                }
+                .tabViewStyle(.page(indexDisplayMode: .never))
+                .safeAreaInset(edge: .bottom) { PaintPalette(armed: $armed) }
+                .toolbar { toolbar(showingAnalytics: $showingAnalyticsFromToday) }
+                .navigationDestination(isPresented: $showingAnalyticsFromToday) {
+                    AnalyticsView(context: context)
+                }
+                .onAppear { ensureMonthLoaded(forOffset: dayOffset) }
+                .onChange(of: dayOffset) { _, _ in ensureMonthLoaded(forOffset: dayOffset) }
+            }
+            .tag(Tab.day)
+            .tabItem {
+                Label("Day", systemImage: "calendar.day.timeline.left")
+            }
+
+            NavigationStack {
+                TimeGridView(viewModel: viewModel) { day in
+                    focusDate = day.startOfDay
+                    dayOffset = 0
+                    selectedTab = .day
+                }
+                .toolbar { toolbar(showingAnalytics: $showingAnalyticsFromMonth) }
+                .navigationDestination(isPresented: $showingAnalyticsFromMonth) {
+                    AnalyticsView(context: context)
+                }
+            }
+            .tag(Tab.month)
+            .tabItem {
+                Label("Month", systemImage: "square.grid.3x3")
+            }
+        }
+        .sheet(isPresented: $showingDataSheet) {
+            DataSheet()
+                .presentationDetents([.medium])
+        }
+    }
+
+    /// Loads the month containing the paged day, so its entries are in the
+    /// batched cache. Same-month paging is a no-op. // ponytail: this shares
+    /// selectedMonth with the Month tab, so paging Today across a month
+    /// boundary also moves the Month grid — acceptable for a personal app;
+    /// split the caches if it ever annoys.
+    private func ensureMonthLoaded(forOffset offset: Int) {
+        let date = base.addingDays(offset)
+        let c = Calendar.current.dateComponents([.year, .month], from: date)
+        guard let y = c.year, let m = c.month else { return }
+        if y != viewModel.selectedYear || m != viewModel.selectedMonth {
+            viewModel.setMonth(year: y, month: m)
+        }
+    }
+
+    @ToolbarContentBuilder
+    private func toolbar(showingAnalytics: Binding<Bool>) -> some ToolbarContent {
+        ToolbarItem(placement: .topBarTrailing) {
+            Button {
+                showingAnalytics.wrappedValue = true
+            } label: {
+                Image(systemName: "chart.bar.xaxis")
+            }
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            Button {
+                showingDataSheet = true
+            } label: {
+                Image(systemName: "ellipsis.circle")
+            }
         }
     }
 }
@@ -21,181 +124,118 @@ struct ContentView: View {
 
 // MARK: - TimeGridView
 struct TimeGridView: View {
-    private let context: ModelContext
-    @StateObject private var viewModel: GridViewModel
+    @ObservedObject var viewModel: GridViewModel
 
-    init(context: ModelContext) {
-        self.context = context
-        _viewModel = StateObject(wrappedValue: GridViewModel(context: context))
-    }
-
-    @State private var activeSlot: SelectedSlot = SelectedSlot(date: Date(), hour: 0)
-    @State private var isShowingPicker: Bool = false
-    @State private var isLegendVisible = false
-    @State private var isMenuOpen = false
-    @State private var isShowingAnalytics = false
+    /// Tapping a day opens it on the Day tab (paged, scrollable ledger).
+    let onSelectDay: (Date) -> Void
 
     @State private var hasScrolledToInitialDate = false
-    
 
     var body: some View {
         let dates = viewModel.daysInSelectedMonth
 
-        ZStack(alignment: .leading) {
-            VStack(spacing: 0) {
-                if isLegendVisible {
-                    LegendView()
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                }
+        VStack(spacing: 0) {
+            monthSelector
 
-                monthSelector
+            if viewModel.entriesByKey.isEmpty {
+                Text("Paint your first hour.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Spacing.screen)
+                    .padding(.bottom, Spacing.tight)
+            }
 
-                ScrollViewReader { proxy in
-                    ScrollView([.horizontal, .vertical], showsIndicators: false) {
-                        // Non-lazy outer VStack keeps the header row always
-                        // materialized (a LazyVStack culls it when scrolled away,
-                        // breaking the y-pin); rows stay lazy in the inner stack.
-                        VStack(alignment: .leading, spacing: GridMetrics.cellSpacing) {
+            ScrollViewReader { proxy in
+                ScrollView([.horizontal, .vertical], showsIndicators: false) {
+                    // Non-lazy outer VStack keeps the header row always
+                    // materialized (a LazyVStack culls it when scrolled away,
+                    // breaking the y-pin); rows stay lazy in the inner stack.
+                    VStack(alignment: .leading, spacing: GridMetrics.cellSpacing) {
 
-                            // Hour header row: pinned to top on y-axis, scrolls
-                            // horizontally with the cells.
+                        // Hour header row: pinned to top on y-axis, scrolls
+                        // horizontally with the cells.
+                        HStack(spacing: GridMetrics.cellSpacing) {
+                            // Top-left corner: pinned on both axes.
+                            Color.clear
+                                .frame(width: DateLabelView.columnWidth,
+                                       height: GridMetrics.headerHeight)
+                                .background(.background)
+                                .visualEffect { content, proxy in
+                                    content.offset(
+                                        x: -proxy.frame(in: .scrollView).minX,
+                                        y: -proxy.frame(in: .scrollView).minY
+                                    )
+                                }
+                                .zIndex(2)
+
+                            ForEach(0..<24, id: \.self) { hour in
+                                Text(hourFormatter(hour))
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: GridMetrics.cellSize,
+                                           height: GridMetrics.headerHeight,
+                                           alignment: .center)
+                            }
+                        }
+                        .background(.background)
+                        .visualEffect { content, proxy in
+                            content.offset(y: -proxy.frame(in: .scrollView).minY)
+                        }
+                        .zIndex(1)
+
+                        // Day rows: date label + its 24 cells in one HStack.
+                        LazyVStack(alignment: .leading, spacing: GridMetrics.cellSpacing) {
+                        ForEach(dates, id: \.self) { day in
+                            let isToday = Calendar.current.isDate(day, inSameDayAs: viewModel.today)
+
                             HStack(spacing: GridMetrics.cellSpacing) {
-                                // Top-left corner: pinned on both axes.
-                                Color.clear
-                                    .frame(width: DateLabelView.columnWidth,
-                                           height: GridMetrics.headerHeight)
-                                    .background(.background)
-                                    .visualEffect { content, proxy in
-                                        content.offset(
-                                            x: -proxy.frame(in: .scrollView).minX,
-                                            y: -proxy.frame(in: .scrollView).minY
-                                        )
-                                    }
-                                    .zIndex(2)
+                                DateLabelView(
+                                    date: day,
+                                    isToday: isToday
+                                )
+                                .background(.background)
+                                .visualEffect { content, proxy in
+                                    content.offset(x: -proxy.frame(in: .scrollView).minX)
+                                }
+                                .zIndex(1)
+                                .onTapGesture {
+                                    onSelectDay(day)
+                                }
 
                                 ForEach(0..<24, id: \.self) { hour in
-                                    Text(hourFormatter(hour))
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                        .frame(width: GridMetrics.cellSize,
-                                               height: GridMetrics.headerHeight,
-                                               alignment: .center)
-                                }
-                            }
-                            .background(.background)
-                            .visualEffect { content, proxy in
-                                content.offset(y: -proxy.frame(in: .scrollView).minY)
-                            }
-                            .zIndex(1)
-
-                            // Day rows: date label + its 24 cells in one HStack.
-                            LazyVStack(alignment: .leading, spacing: GridMetrics.cellSpacing) {
-                            ForEach(dates, id: \.self) { day in
-                                HStack(spacing: GridMetrics.cellSpacing) {
-                                    DateLabelView(
+                                    TimeCellView(
                                         date: day,
-                                        isToday: Calendar.current.isDate(day, inSameDayAs: viewModel.today)
-                                    )
-                                    .background(.background)
-                                    .visualEffect { content, proxy in
-                                        content.offset(x: -proxy.frame(in: .scrollView).minX)
-                                    }
-                                    .zIndex(1)
-
-                                    ForEach(0..<24, id: \.self) { hour in
-                                        TimeCellView(
-                                            date: day,
-                                            hour: hour,
-                                            entry: viewModel.entry(for: day, hour: hour)
-                                        ) {
-                                            activeSlot = SelectedSlot(date: day, hour: hour)
-                                            isShowingPicker = true
-                                        }
+                                        hour: hour,
+                                        entry: viewModel.entry(for: day, hour: hour)
+                                    ) {
+                                        onSelectDay(day)
                                     }
                                 }
-                                .id(day)
                             }
-                            }
+                            .background(isToday ? Color(.secondarySystemBackground) : Color.clear)
+                            .id(day)
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
+                        }
                     }
-                    .onAppear {
-                        guard !hasScrolledToInitialDate,
-                              dates.contains(viewModel.today) else { return }
-                        hasScrolledToInitialDate = true
-                        proxy.scrollTo(viewModel.today, anchor: .center)
-                    }
+                    .padding(.horizontal, Spacing.screen)
+                    .padding(.vertical, Spacing.tight)
                 }
-
-            }
-
-            if isMenuOpen {
-                Color.black.opacity(0.3)
-                    .ignoresSafeArea(edges: .bottom)
-                    .onTapGesture {
-                        withAnimation(.spring()) {
-                            isMenuOpen = false
-                        }
-                    }
-
-                SideMenuView(onSelectAnalytics: {
-                    withAnimation(.spring()) {
-                        isMenuOpen = false
-                    }
-                    isShowingAnalytics = true
-                })
-                .frame(width: 260)
-                .transition(.move(edge: .leading))
-                .zIndex(1)
+                .trailingFadeMask()
+                .onAppear {
+                    guard !hasScrolledToInitialDate,
+                          dates.contains(viewModel.today) else { return }
+                    hasScrolledToInitialDate = true
+                    proxy.scrollTo(viewModel.today, anchor: .center)
+                }
             }
         }
-        .navigationDestination(isPresented: $isShowingAnalytics) {
-            AnalyticsView(context: context)
-        }
-.navigationTitle("myDay")
+        .navigationTitle("myDay")
         .navigationBarTitleDisplayMode(.inline)
         .background(.background)
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Button(action: {
-                    withAnimation(.spring()) {
-                        isMenuOpen.toggle()
-                    }
-                }) {
-                    Image(systemName: "line.3.horizontal")
-                }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    withAnimation(.easeInOut) {
-                        isLegendVisible.toggle()
-                    }
-                } label: {
-                    Image(systemName: "questionmark.circle")
-                }
-            }
-        }
         .onAppear {
             hasScrolledToInitialDate = false
         }
-        
-        // Present
-        
-        .sheet(isPresented: $isShowingPicker) {
-            ActivityPickerSheet(date: activeSlot.date, hour: activeSlot.hour) { category in
-                viewModel.set(category: category, for: activeSlot.date, hour: activeSlot.hour)
-                if activeSlot.hour < 23 {
-                    // Advance to the next hour in the same day without dismissing the sheet
-                    activeSlot = SelectedSlot(date: activeSlot.date, hour: activeSlot.hour + 1)
-                } else {
-                    // Last hour of the day – dismiss the sheet
-                    isShowingPicker = false
-                }
-            }
-            .presentationDetents([.medium, .large])
-        }
-        
     }
 
     // MARK: - Month selector
@@ -232,8 +272,8 @@ struct TimeGridView: View {
                 }
             } label: {
                 Text(monthYearTitle)
-                    .font(.headline)
-                    .foregroundColor(.accentColor)
+                    .font(.title2)
+                    .fontWeight(.semibold)
             }
 
             Spacer()
@@ -244,15 +284,15 @@ struct TimeGridView: View {
                 Image(systemName: "chevron.right")
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+        .padding(.horizontal, Spacing.screen)
+        .padding(.vertical, Spacing.tight)
     }
     private func monthSymbol(for month: Int) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale.current
         return formatter.monthSymbols[month - 1]
     }
-    
+
     private var allowedYears: [Int] {
         let currentYear = Calendar.current.component(.year, from: Date())
         return Array((currentYear - 10)...(currentYear + 10))
@@ -272,15 +312,6 @@ struct TimeGridView: View {
 }
 
 // MARK: - Supporting grid types
-
-/// Identifies a specific (date, hour) slot in the grid for sheet presentation.
-private struct SelectedSlot: Identifiable, Equatable {
-    let date: Date
-    let hour: Int
-
-    // Use date + hour as a stable identity so the same slot reuses the sheet when advanced.
-    var id: String { "\(date.timeIntervalSince1970)-\(hour)" }
-}
 
 private enum GridMetrics {
     static let cellSize: CGFloat = 36
@@ -320,11 +351,6 @@ struct DateLabelView: View {
             .multilineTextAlignment(.center)
 
         ZStack {
-            // Background capsule spanning the full width of the date column
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(isToday ? Color(.tertiarySystemBackground) : Color.clear)
-
-            // Centered label with symmetric horizontal padding
             labelText
                 .padding(.horizontal, 8)
                 .frame(maxWidth: .infinity, alignment: .center)
@@ -334,6 +360,7 @@ struct DateLabelView: View {
             height: GridMetrics.cellSize,
             alignment: .center
         )
+        .contentShape(Rectangle())
     }
 }
 
@@ -345,32 +372,12 @@ struct TimeCellView: View {
     let onTap: () -> Void
 
     private var size: CGFloat { GridMetrics.cellSize } // fixed square size
-    
-    // Darker, more vibrant version of the activity color for the border
-    private var borderColor: Color {
-        if let entry = entry {
-            return entry.category.tint.opacity(0.18)
-        } else {
-            return Color(.secondarySystemBackground)
-        }
-    }
 
     var body: some View {
-        RoundedRectangle(cornerRadius: 10, style: .continuous)
-            .fill(borderColor)
-            .overlay {
-                if let entry = entry {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(entry.category.tint.opacity(0.75))
-                        .padding(4)
-                } else {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .stroke(Color(.quaternaryLabel), lineWidth: 0.5)
-                        .padding(4)
-                }
-            }
+        RoundedRectangle(cornerRadius: 4, style: .continuous)
+            .fill(entry?.category.tint ?? Color(.quaternarySystemFill))
             .frame(width: size, height: size)
-            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
             .onTapGesture { onTap() }
             .accessibilityLabel(Text(accessibilityDescription))
     }
@@ -386,7 +393,5 @@ struct TimeCellView: View {
 }
 
 #Preview {
-    ContentView()
-        .modelContainer(for: TimeEntry.self, inMemory: true)
+    ContentView(context: try! ModelContainer(for: TimeEntry.self, configurations: .init(isStoredInMemoryOnly: true)).mainContext)
 }
-

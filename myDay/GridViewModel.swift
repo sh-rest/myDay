@@ -11,10 +11,19 @@ final class GridViewModel: ObservableObject {
     let today: Date
 
     /// Currently selected month (1...12).
-    @Published var selectedMonth: Int
+    @Published var selectedMonth: Int {
+        didSet { refreshMonth() }
+    }
 
     /// Currently selected year (e.g., 2026).
-    @Published var selectedYear: Int
+    @Published var selectedYear: Int {
+        didSet { refreshMonth() }
+    }
+
+    /// All entries in the selected month, keyed by `TimeEntry.dayHourKey`.
+    /// Populated in one batched fetch by `refreshMonth()` instead of a
+    /// per-cell SwiftData query.
+    @Published private(set) var entriesByKey: [String: TimeEntry] = [:]
 
     /// All days in the selected month (each normalized to start of day).
     /// This is derived from `selectedYear` and `selectedMonth` so it always
@@ -47,6 +56,8 @@ final class GridViewModel: ObservableObject {
         let comps = calendar.dateComponents([.year, .month], from: today)
         self.selectedYear = comps.year ?? 2000
         self.selectedMonth = comps.month ?? 1
+
+        refreshMonth()
     }
 
     // MARK: - Month handling
@@ -65,13 +76,29 @@ final class GridViewModel: ObservableObject {
         selectedMonth = comps.month ?? selectedMonth
     }
 
-    // MARK: - Helpers
+    /// Fetches every `TimeEntry` in the selected month in one query and
+    /// rebuilds `entriesByKey`. Called on init and whenever the selected
+    /// month/year changes.
+    func refreshMonth() {
+        guard let start = calendar.date(from: DateComponents(year: selectedYear, month: selectedMonth, day: 1)),
+              let end = calendar.date(byAdding: .month, value: 1, to: start) else {
+            entriesByKey = [:]
+            return
+        }
+
+        let descriptor = FetchDescriptor<TimeEntry>(
+            predicate: #Predicate { $0.date >= start && $0.date < end }
+        )
+
+        let entries = (try? context.fetch(descriptor)) ?? []
+        entriesByKey = Dictionary(uniqueKeysWithValues: entries.map { ($0.dayHourKey, $0) })
+    }
 
     // MARK: - Public API used by Views
 
     /// Returns the persisted entry for a given logical day + hour, if one exists.
     func entry(for date: Date, hour: Int) -> TimeEntry? {
-        fetchEntry(for: date.startOfDay, hour: hour)
+        entriesByKey[TimeEntry.makeDayHourKey(for: date, hour: hour)]
     }
 
     /// Sets the activity for a given (date, hour) slot by updating or inserting
@@ -79,48 +106,33 @@ final class GridViewModel: ObservableObject {
     func set(category: ActivityCategory, for date: Date, hour: Int) {
         let day = date.startOfDay
         let clampedHour = max(0, min(23, hour))
+        let key = TimeEntry.makeDayHourKey(for: day, hour: clampedHour)
 
-        if let existing = fetchEntry(for: day, hour: clampedHour) {
-            // Update existing slot
+        let entry: TimeEntry
+        if let existing = entriesByKey[key] {
             existing.category = category
+            entry = existing
         } else {
-            // No existing entry – create a new one. TimeEntry itself ensures
-            // date normalization and a unique (day, hour) key at the model level.
             let new = TimeEntry(date: day, hour: clampedHour, category: category)
             context.insert(new)
+            entry = new
         }
 
         // In case of a rare race that violates the unique constraint,
         // SwiftData will throw here; for the MVP we ignore the error.
         try? context.save()
-        objectWillChange.send()
+        entriesByKey[key] = entry
     }
 
-    /// Fetches a single TimeEntry for the given logical day + hour.
-    private func fetchEntry(for day: Date, hour: Int) -> TimeEntry? {
-        var descriptor = FetchDescriptor<TimeEntry>(
-            predicate: #Predicate { $0.date == day.startOfDay && $0.hour == hour }
-        )
-        descriptor.fetchLimit = 1
-        do {
-            return try context.fetch(descriptor).first
-        } catch {
-            return nil
-        }
-    }
+    /// Deletes the `TimeEntry` for a given (date, hour) slot, if one exists.
+    func clear(date: Date, hour: Int) {
+        let day = date.startOfDay
+        let clampedHour = max(0, min(23, hour))
+        let key = TimeEntry.makeDayHourKey(for: day, hour: clampedHour)
 
-    // The old 7-day window APIs are no longer used now that the grid is
-    // month-based, but are kept here (no-op) in case existing previews or
-    // tests still reference them.
-    func updateVisibleRange(start: Date, end: Date) {
-        // Map any external calls into the current month based on `start`.
-        let comps = calendar.dateComponents([.year, .month], from: start.startOfDay)
-        selectedYear = comps.year ?? selectedYear
-        selectedMonth = comps.month ?? selectedMonth
-    }
-
-    func extendRangeIfNeeded(scrolledToTop: Bool) {
-        // Interpret extension as paging months up/down.
-        incrementMonth(by: scrolledToTop ? -1 : 1)
+        guard let existing = entriesByKey[key] else { return }
+        context.delete(existing)
+        try? context.save()
+        entriesByKey.removeValue(forKey: key)
     }
 }
